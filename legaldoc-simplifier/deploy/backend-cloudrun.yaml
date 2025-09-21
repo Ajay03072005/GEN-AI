@@ -1,0 +1,137 @@
+# Backend Cloud Run Service Configuration
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: legaldoc-backend
+  labels:
+    app: legaldoc-simplifier
+    component: backend
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/execution-environment: gen2
+spec:
+  template:
+    metadata:
+      labels:
+        app: legaldoc-simplifier
+        component: backend
+      annotations:
+        # Auto-scaling configuration
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "10"
+        run.googleapis.com/cpu-throttling: "false"
+        # Resource allocation
+        run.googleapis.com/memory: "1Gi"
+        run.googleapis.com/cpu: "1000m"
+        # VPC connector for database access
+        run.googleapis.com/vpc-access-connector: "legaldoc-connector"
+        run.googleapis.com/vpc-access-egress: "private-ranges-only"
+    spec:
+      containerConcurrency: 100
+      timeoutSeconds: 300
+      serviceAccountName: legaldoc-backend-sa
+      containers:
+      - name: backend
+        image: gcr.io/PROJECT_ID/legaldoc-backend:latest
+        ports:
+        - name: http1
+          containerPort: 3001
+        env:
+        - name: NODE_ENV
+          value: "production"
+        - name: PORT
+          value: "3001"
+        - name: MONGODB_URI
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: mongodb-uri
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: jwt-secret
+        - name: JWT_EXPIRES_IN
+          value: "7d"
+        - name: GOOGLE_CLOUD_PROJECT_ID
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: project-id
+        - name: GOOGLE_CLOUD_STORAGE_BUCKET
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: storage-bucket
+        - name: GOOGLE_APPLICATION_CREDENTIALS
+          value: "/app/config/service-account.json"
+        - name: GOOGLE_CLOUD_REGION
+          value: "us-central1"
+        - name: GOOGLE_CLOUD_DOCUMENTAI_PROCESSOR_ID
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: documentai-processor-id
+        - name: GOOGLE_CLOUD_DOCUMENTAI_LOCATION
+          value: "us"
+        - name: VERTEX_AI_LOCATION
+          value: "us-central1"
+        - name: VERTEX_AI_MODEL
+          value: "text-bison@001"
+        - name: PINECONE_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: pinecone-api-key
+        - name: PINECONE_ENVIRONMENT
+          valueFrom:
+            secretKeyRef:
+              name: legaldoc-secrets
+              key: pinecone-environment
+        - name: PINECONE_INDEX_NAME
+          value: "legaldoc-embeddings"
+        - name: BCRYPT_ROUNDS
+          value: "12"
+        - name: RATE_LIMIT_WINDOW_MS
+          value: "900000"
+        - name: RATE_LIMIT_MAX_REQUESTS
+          value: "100"
+        - name: MAX_FILE_SIZE
+          value: "10485760"
+        - name: ALLOWED_FILE_TYPES
+          value: "pdf,docx,doc,txt,png,jpg,jpeg"
+        - name: LOG_LEVEL
+          value: "info"
+        - name: LOG_FILE
+          value: "logs/app.log"
+        resources:
+          limits:
+            cpu: "1000m"
+            memory: "1Gi"
+          requests:
+            cpu: "500m"
+            memory: "512Mi"
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 3001
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 3001
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: service-account
+          mountPath: /app/config
+          readOnly: true
+      volumes:
+      - name: service-account
+        secret:
+          secretName: legaldoc-service-account
